@@ -1,6 +1,7 @@
 // This function initializes WebGPU and sets up the particle system.
 import particles from "./shaders/particles.wgsl"
 import compute from "./shaders/compute.wgsl"
+import { WATER, type WaterParams, createWaterState, packParams, stepWaterCpu, wgslConstants } from "./water";
 // HTML element for presenting X, Y axis value of mouse
 const x_axis : HTMLElement = <HTMLElement>document.getElementById("x-axis");
 const y_axis : HTMLElement = <HTMLElement>document.getElementById("y-axis");
@@ -16,9 +17,15 @@ const framerate : HTMLElement = <HTMLElement>document.getElementById("framerate"
 const hardwareElement : HTMLElement = <HTMLElement>document.getElementById("hardware-select");
 //const particleNumELement : HTMLInputElement = <HTMLInputElement> document.getElementById("slider");
 //const particleNumStringElement : HTMLElement = <HTMLElement> document.getElementById("sliderValue");
-let posX : number;
-let posY : number;
-let mouseData = new Float32Array(2);
+// Pointer position in clip space (y up), and its velocity measured between frames
+const pointer = { x: 0, y: 0, active: false };
+let lastPointer = { ...pointer };
+let pointerVelX = 0;
+let pointerVelY = 0;
+// Longer frames (e.g. after a tab switch) are slowed down so the simulation stays stable
+const MAX_DT = 1 / 30;
+// Caps the jump when the pointer re-enters the canvas far from where it left
+const MAX_POINTER_SPEED = 15;
 
 // data for calculating framerate
 let lastFrameTime = 0;
@@ -64,23 +71,17 @@ const Initialize = async() => {
     const device : GPUDevice = <GPUDevice> await adapter.requestDevice();
 
     // 记录鼠标位置 record mouse position
-    canvas.addEventListener('mousemove', function(event) {
+    canvas.addEventListener('pointermove', function(event) {
         const mousePos = getMousePos(canvas, event);
-        posX = mousePos.x;
-        posY = mousePos.y;
-        mouseData = new Float32Array([posX, posY]);
-        // Do something with posX and posY
-        x_axis.innerText = "X: " + mouseData[0]/800;
-        y_axis.innerText = "Y: " + mouseData[1]/800;
-
-        // send mouse position data to the buffer
-        device.queue.writeBuffer(
-            mouseBuffer,
-            0, // bufferOffset (starting point)
-            mouseData.buffer,
-            mouseData.byteOffset, // dataOffset
-            mouseData.byteLength
-        );
+        const rect = canvas.getBoundingClientRect();
+        pointer.x = mousePos.x / rect.width * 2 - 1;
+        pointer.y = 1 - mousePos.y / rect.height * 2;
+        pointer.active = true;
+        x_axis.innerText = "X: " + (mousePos.x / rect.width).toFixed(3);
+        y_axis.innerText = "Y: " + (mousePos.y / rect.height).toFixed(3);
+    });
+    canvas.addEventListener('pointerleave', () => {
+        pointer.active = false;
     });
 
     // get context via <canvas> element
@@ -94,39 +95,20 @@ const Initialize = async() => {
         format: format
     });
 
-    const shaderModule = device.createShaderModule({ code: particles });
+    // Shared water constants are prepended to both shaders
+    const constants = wgslConstants();
+    const shaderModule = device.createShaderModule({ code: constants + particles });
 
-    const computeModule = device.createShaderModule({code: compute});
+    const computeModule = device.createShaderModule({code: constants + compute});
 
     // Create buffers for particles
-    // Initial positions and velocities for the particles
+    // Initial positions, velocities and rest positions for the particles
     let numParticles = 1000000;
-    // [x_1, y_1, x_2, y_2 .... x_n, y_n]
-    let particlePositions = new Float32Array(numParticles * 2); // x, y for each particle
-    // [v_x_1, v_y_1, v_x_2, v_y_2 .... v_x_n, v_y_n]
-    let particleVelocities = new Float32Array(numParticles * 2); // v_x, v_y for each particle
-    
-    //Set all initial locations for all particles(Randomized in this case)
-    for (let i = 0; i < numParticles; i++) {
-        let x, y;
-        //Add a central square in the canvas
-        // do {
-        //     x = (Math.random() * 2 - 1) * canvas.width / canvas.height; // x
-        //     y = (Math.random() * 2 - 1); // y
-        // } while (Math.abs(x) < centralRegionSize && Math.abs(y) < centralRegionSize); // Check if the particle is within the central region
-        
-        x = (Math.random() * 2 - 1) //x
-        y = (Math.random() * 2 - 1); // y
-        particlePositions[i * 2] = x; // x
-        particlePositions[i * 2 + 1] = y; // y
-        
-
-        particleVelocities[i * 2] = (Math.random() - 0.5) * 0.002; // vx
-        particleVelocities[i * 2 + 1] = (Math.random() - 0.5) * 0.002; // vy
-
-        // particleVelocities[i * 2] = 0; // vx
-        // particleVelocities[i * 2 + 1] = 0; // vy
-    }
+    const water = createWaterState(numParticles);
+    const particlePositions = water.positions;
+    const particleVelocities = water.velocities;
+    // Spread the splash strength over the particles in a column so it doesn't depend on numParticles
+    const splashWeight = WATER.SPLASH_COUPLING * WATER.COLS / numParticles;
 
     // Create GPU buffers
     // Buffer for particles location array
@@ -146,12 +128,37 @@ const Initialize = async() => {
         mappedAtCreation: true,
     });
 
-    // Buffer for mouse location array
-    const mouseBuffer = device.createBuffer({
-        label: "mouseLocationBuffer",
-        size: 2 * Float32Array.BYTES_PER_ELEMENT,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    // Buffer for particle rest positions (home x, share of the column depth)
+    const restBuffer = device.createBuffer({
+        label: "restBuffer",
+        size: water.rest.byteLength,
+        usage: GPUBufferUsage.STORAGE,
         mappedAtCreation: true,
+    });
+
+    // Buffers for the water surface: displacement and vertical speed per column,
+    // plus splash impulses from particles falling back in (all start at zero)
+    const heightBuffer = device.createBuffer({
+        label: "heightBuffer",
+        size: water.height.byteLength,
+        usage: GPUBufferUsage.STORAGE,
+    });
+    const heightVelocityBuffer = device.createBuffer({
+        label: "heightVelocityBuffer",
+        size: water.heightVel.byteLength,
+        usage: GPUBufferUsage.STORAGE,
+    });
+    const splashBuffer = device.createBuffer({
+        label: "splashBuffer",
+        size: WATER.COLS * Int32Array.BYTES_PER_ELEMENT,
+        usage: GPUBufferUsage.STORAGE,
+    });
+
+    // Buffer for per-frame parameters (pointer position and velocity, time step)
+    const paramsBuffer = device.createBuffer({
+        label: "paramsBuffer",
+        size: 8 * Float32Array.BYTES_PER_ELEMENT,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
     // const particlePositionBuffer = device.createBuffer({
@@ -189,8 +196,8 @@ const Initialize = async() => {
     new Float32Array(velocityBuffer.getMappedRange()).set(particleVelocities);
     velocityBuffer.unmap();
     
-    new Float32Array(mouseBuffer.getMappedRange()).set(mouseData);
-    mouseBuffer.unmap();
+    new Float32Array(restBuffer.getMappedRange()).set(water.rest);
+    restBuffer.unmap();
     
     // GPUbindGroupLayout is a template for GPUbindGroup
 
@@ -218,23 +225,32 @@ const Initialize = async() => {
                 binding: 2, 
                 visibility: GPUShaderStage.COMPUTE,
                 buffer: {
-                    type: 'storage',
-                    minBindingSize: 2 * Float32Array.BYTES_PER_ELEMENT
+                    type: 'read-only-storage',
+                    minBindingSize: water.rest.byteLength
                 }  
-            }]
+            },
+            { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+            { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+            { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+            { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } }]
     });
 
     // GPUPipelineLayout defines how GPUbindGroupLayout be used by pipelines
     // use GPUbindGroupLayout as template
     const computePipelineLayout : GPUPipelineLayout = device.createPipelineLayout({bindGroupLayouts:[bindGroupLayout]});
     // GPUComputePipeline controls compute shader module
-    const computePipeline : GPUComputePipeline = <GPUComputePipeline> device.createComputePipeline({
+    // One pipeline per entry point; they all share the bind group layout
+    const createComputePipeline = (entryPoint: string) : GPUComputePipeline => device.createComputePipeline({
         layout : computePipelineLayout,
         compute: {
             module: computeModule,
-            entryPoint: 'main'
+            entryPoint: entryPoint
         }
-    })
+    });
+    const forcingPipeline = createComputePipeline('apply_forcing');
+    const waveVelocityPipeline = createComputePipeline('wave_velocity');
+    const waveHeightPipeline = createComputePipeline('wave_height');
+    const particlePipeline = createComputePipeline('update_particles');
 
     const renderPipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [] });
     // GPUrenderPipeline controls vertex shader and fragment shader modules
@@ -247,6 +263,14 @@ const Initialize = async() => {
                 arrayStride: 2 * particlePositions.BYTES_PER_ELEMENT,
                 attributes: [{
                     shaderLocation: 0,
+                    offset: 0,
+                    format: 'float32x2'
+                }],
+            }, {
+                // velocity, used to colour fast-moving water as foam
+                arrayStride: 2 * particleVelocities.BYTES_PER_ELEMENT,
+                attributes: [{
+                    shaderLocation: 1,
                     offset: 0,
                     format: 'float32x2'
                 }],
@@ -280,9 +304,13 @@ const Initialize = async() => {
             {
                 binding: 2,
                 resource: {
-                    buffer: mouseBuffer
+                    buffer: restBuffer
                 }
-            }]
+            },
+            { binding: 3, resource: { buffer: heightBuffer } },
+            { binding: 4, resource: { buffer: heightVelocityBuffer } },
+            { binding: 5, resource: { buffer: splashBuffer } },
+            { binding: 6, resource: { buffer: paramsBuffer } }]
     });
 
 
@@ -295,49 +323,39 @@ const Initialize = async() => {
     // });
 
 
-    // Animation loop
-    function updateParticlesCPU() {
-        processor.innerText = "Computed with CPU";
-        const boundary = 1;
-        const gravity = 0.001;
-        //const speedthershold = 0.0001
-        const mouseInfluenceRadius = 0.2; // Adjust this value as needed
-        const mouseInfluenceFactor = 0.1; // Adjust this value as needed
-
-        for (let i = 0; i < numParticles; i++) {
-            //particleVelocities[i * 2 + 1] -= gravity;
-            particleVelocities[i * 2] += -Math.sign(particleVelocities[i * 2]) * gravity;
-            particleVelocities[i * 2 + 1] += -Math.sign(particleVelocities[i * 2 + 1]) * gravity;
-            particlePositions[i * 2] += particleVelocities[i * 2]; // Update x position
-            particlePositions[i * 2 + 1] += particleVelocities[i * 2 + 1]; // Update y position
-            if (Math.abs(particlePositions[i * 2]) > boundary){
-                particleVelocities[i * 2] *= -1;
-                //particlePositions[i * 2] = Math.sign(particlePositions[i*2]) * boundary;
-            } 
-            
-            if (Math.abs(particlePositions[i * 2 + 1]) > boundary){
-                particleVelocities[i * 2 + 1] *= -1;
-                // if (i == 0){
-                //     console.log("hit");
-                // }
-                //particlePositions[i * 2 + 1] = Math.sign(particlePositions[ i * 2 + 1]) * boundary;
-            } 
-
-            let dx = (posX-400)/400 - particlePositions[i * 2];
-            let dy = -(posY-400)/400 - particlePositions[i * 2 + 1];
-            let distanceToMouse = Math.sqrt(dx * dx + dy * dy);
-
-            if (distanceToMouse < mouseInfluenceRadius) {
-                particleVelocities[i * 2] += dx * mouseInfluenceFactor;
-                particleVelocities[i * 2 + 1] += dy * mouseInfluenceFactor;
+    // Pointer velocity is smoothed because pointer events don't line up with frames
+    function readPointer(dt: number) : WaterParams {
+        if (pointer.active && lastPointer.active) {
+            pointerVelX += ((pointer.x - lastPointer.x) / dt - pointerVelX) * 0.5;
+            pointerVelY += ((pointer.y - lastPointer.y) / dt - pointerVelY) * 0.5;
+            const speed = Math.sqrt(pointerVelX * pointerVelX + pointerVelY * pointerVelY);
+            if (speed > MAX_POINTER_SPEED) {
+                pointerVelX *= MAX_POINTER_SPEED / speed;
+                pointerVelY *= MAX_POINTER_SPEED / speed;
             }
-            // if (particlePositions[i * 2] > ((posX-250)/250 - 0.01)){
-            //     particleVelocities[i * 2] += 0.003;
-            //     particleVelocities[i * 2 + 1] += 0.003;
-            // }
+        } else {
+            pointerVelX = 0;
+            pointerVelY = 0;
         }
+        lastPointer = { ...pointer };
 
-        // Copy the updated positions back to the GPU buffer
+        return {
+            mouseX: pointer.x,
+            mouseY: pointer.y,
+            mouseVelX: pointerVelX,
+            mouseVelY: pointerVelY,
+            dt: dt,
+            mouseActive: pointer.active,
+            splashWeight: splashWeight,
+        };
+    }
+
+    // Animation loop
+    function updateParticlesCPU(params: WaterParams) {
+        processor.innerText = "Computed with CPU";
+        stepWaterCpu(water, params);
+
+        // Copy the updated positions and velocities (used for colour) back to the GPU buffers
         device.queue.writeBuffer(
             particleBuffer,
             0,
@@ -345,15 +363,35 @@ const Initialize = async() => {
             particlePositions.byteOffset,
             particlePositions.byteLength
         );
-        
+        device.queue.writeBuffer(
+            velocityBuffer,
+            0,
+            particleVelocities.buffer,
+            particleVelocities.byteOffset,
+            particleVelocities.byteLength
+        );
     }
 
-    function updateParticlesGPU() {
+    function updateParticlesGPU(params: WaterParams) {
         processor.innerText = "Computed with GPU";
+        const packedParams = packParams(params);
+        device.queue.writeBuffer(paramsBuffer, 0, packedParams.buffer, packedParams.byteOffset, packedParams.byteLength);
+
+        const columnWorkgroups = Math.ceil(WATER.COLS / 64);
         const commandEncoder = device.createCommandEncoder();
         const passEncoder = commandEncoder.beginComputePass();
-        passEncoder.setPipeline(computePipeline);
         passEncoder.setBindGroup(0, particleBindGroup);
+        // Surface first: pointer and splash impulses, then several short wave steps
+        passEncoder.setPipeline(forcingPipeline);
+        passEncoder.dispatchWorkgroups(columnWorkgroups);
+        for (let step = 0; step < WATER.WAVE_SUBSTEPS; step++) {
+            passEncoder.setPipeline(waveVelocityPipeline);
+            passEncoder.dispatchWorkgroups(columnWorkgroups);
+            passEncoder.setPipeline(waveHeightPipeline);
+            passEncoder.dispatchWorkgroups(columnWorkgroups);
+        }
+        // Then the particles, which follow the new surface
+        passEncoder.setPipeline(particlePipeline);
         passEncoder.dispatchWorkgroups(Math.ceil(numParticles / 64), 1, 1);
         passEncoder.end();
         device.queue.submit([commandEncoder.finish()]);
@@ -363,6 +401,7 @@ const Initialize = async() => {
         now *= 0.001;  // Convert the time to seconds
         const deltaTime = now - lastFrameTime;
         lastFrameTime = now;
+        const params = readPointer(Math.min(Math.max(deltaTime, 0.001), MAX_DT));
 
         // Accumulate time and count frames over a second
         elapsed += deltaTime;
@@ -376,10 +415,10 @@ const Initialize = async() => {
             framerate.innerText = `FPS: ${fps.toFixed(2)}`;
         }
         if(hardwareChoice === "cpu"){
-            updateParticlesCPU();
+            updateParticlesCPU(params);
         }
         else {
-            updateParticlesGPU();
+            updateParticlesGPU(params);
         }
         
         //const start = performance.now();
@@ -398,6 +437,7 @@ const Initialize = async() => {
         const passEncoder = commandEncoder.beginRenderPass(renderPassDescriptor);
         passEncoder.setPipeline(renderPipeline);
         passEncoder.setVertexBuffer(0, particleBuffer);
+        passEncoder.setVertexBuffer(1, velocityBuffer);
         passEncoder.draw(numParticles);
         passEncoder.end();
 
