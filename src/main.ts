@@ -1,7 +1,6 @@
 // This function initializes WebGPU and sets up the particle system.
 import particles from "./shaders/particles.wgsl"
 import compute from "./shaders/compute.wgsl"
-import { send } from "process";
 // HTML element for presenting X, Y axis value of mouse
 const x_axis : HTMLElement = <HTMLElement>document.getElementById("x-axis");
 const y_axis : HTMLElement = <HTMLElement>document.getElementById("y-axis");
