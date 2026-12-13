@@ -3,38 +3,53 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Vite + TS</title>
+    <title>WebGPU Particles Simulation</title>
   </head>
   <body>
-    <div id="container">
-      <div id="flex" style="display: flex; flex-direction: row;">
-        <!-- Base canvas -->
-        <canvas id="webgpu" width="800" height="800"></canvas>
-        <div style="height: 100%; display: flex; flex-direction: column;">
+    <header class="app-header">
+      <h1>WebGPU Particles Simulation</h1>
+      <p>One million particles simulating water. Move or flick the pointer across the surface to make ripples and splashes.</p>
+    </header>
+
+    <main class="layout">
+      <section class="stage" aria-label="Simulation">
+        <div class="canvas-frame">
+          <canvas id="webgpu" width="800" height="800"></canvas>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <section class="card">
+          <h2 class="card-title">Controls</h2>
+          <label class="field-label" for="hardware-select">Compute mode</label>
           <select id="hardware-select">
             <option value="cpu">CPU</option>
             <option value="gpu" selected>GPU</option>
           </select>
-          <!-- <input type="range" id="slider" min="0" max="1000000" value="50000">
-          <p>Value: <span id="sliderValue">50000</span></p> -->
+        </section>
 
-          <!-- Label showing which processor is being used -->
-          <h1 id="processor"></h1>
-          <!-- Label showing canvas framerate -->
-          <h1 id="framerate"></h1>
-          <!-- Label showing mouse position -->
-          <h1 id="x-axis"></h1>
-          <h1 id="y-axis"></h1>
-          <!-- Not used -->
-          <h1 id="x-text"></h1>
-          <h1 id="y-text"></h1> 
-        </div>  
-          
-      </div>
-        
-    </div>
+        <section class="card">
+          <h2 class="card-title">Performance</h2>
+          <dl class="stats">
+            <dt>Processor</dt>
+            <dd id="processor">-</dd>
+            <dt>FPS</dt>
+            <dd id="framerate">-</dd>
+          </dl>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Pointer</h2>
+          <dl class="stats">
+            <dt>X</dt>
+            <dd id="x-axis">-</dd>
+            <dt>Y</dt>
+            <dd id="y-axis">-</dd>
+          </dl>
+        </section>
+      </aside>
+    </main>
 
     <script type="module" src="./src/main.ts"></script>
-
   </body>
 </html>

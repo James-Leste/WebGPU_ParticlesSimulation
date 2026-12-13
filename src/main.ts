@@ -1,13 +1,11 @@
 // This function initializes WebGPU and sets up the particle system.
+import "./style.css";
 import particles from "./shaders/particles.wgsl"
 import compute from "./shaders/compute.wgsl"
 import { WATER, type WaterParams, createWaterState, packParams, stepWaterCpu, wgslConstants } from "./water";
 // HTML element for presenting X, Y axis value of mouse
 const x_axis : HTMLElement = <HTMLElement>document.getElementById("x-axis");
 const y_axis : HTMLElement = <HTMLElement>document.getElementById("y-axis");
-// Not used
-//const x_text : HTMLElement = <HTMLElement>document.getElementById("x-text");
-//const y_text : HTMLElement = <HTMLElement>document.getElementById("y-text");
 
 // Processor label
 const processor : HTMLElement = <HTMLElement>document.getElementById("processor");
@@ -77,8 +75,8 @@ const Initialize = async() => {
         pointer.x = mousePos.x / rect.width * 2 - 1;
         pointer.y = 1 - mousePos.y / rect.height * 2;
         pointer.active = true;
-        x_axis.innerText = "X: " + (mousePos.x / rect.width).toFixed(3);
-        y_axis.innerText = "Y: " + (mousePos.y / rect.height).toFixed(3);
+        x_axis.innerText = (mousePos.x / rect.width).toFixed(3);
+        y_axis.innerText = (mousePos.y / rect.height).toFixed(3);
     });
     canvas.addEventListener('pointerleave', () => {
         pointer.active = false;
@@ -352,7 +350,7 @@ const Initialize = async() => {
 
     // Animation loop
     function updateParticlesCPU(params: WaterParams) {
-        processor.innerText = "Computed with CPU";
+        processor.innerText = "CPU";
         stepWaterCpu(water, params);
 
         // Copy the updated positions and velocities (used for colour) back to the GPU buffers
@@ -373,7 +371,7 @@ const Initialize = async() => {
     }
 
     function updateParticlesGPU(params: WaterParams) {
-        processor.innerText = "Computed with GPU";
+        processor.innerText = "GPU";
         const packedParams = packParams(params);
         device.queue.writeBuffer(paramsBuffer, 0, packedParams.buffer, packedParams.byteOffset, packedParams.byteLength);
 
@@ -412,7 +410,7 @@ const Initialize = async() => {
             elapsed = 0;
         
             // Update the FPS display
-            framerate.innerText = `FPS: ${fps.toFixed(2)}`;
+            framerate.innerText = fps.toFixed(1);
         }
         if(hardwareChoice === "cpu"){
             updateParticlesCPU(params);
