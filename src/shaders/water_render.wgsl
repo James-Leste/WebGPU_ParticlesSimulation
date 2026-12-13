@@ -1,4 +1,4 @@
-// REST_LEVEL, FLOOR and FOAM_* are prepended from src/water.ts.
+// REST_LEVEL, FLOOR and FOAM_* are prepended from src/modes/water.ts.
 struct VertexOut {
     @builtin(position) position : vec4<f32>,
     @location(0) color : vec4<f32>

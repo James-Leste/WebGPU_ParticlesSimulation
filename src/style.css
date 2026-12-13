@@ -136,6 +136,12 @@ select {
   cursor: pointer;
 }
 
+.field-hint {
+  margin: var(--space-2) 0 var(--space-4);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
 select:hover {
   border-color: var(--accent);
 }

@@ -1,5 +1,5 @@
 // Water simulation. Tuning constants (COLS, GRAVITY, ...) are prepended from
-// src/water.ts, which also holds the matching CPU implementation.
+// src/modes/water.ts, which also holds the matching CPU implementation.
 
 struct Params {
     // pointer position in clip space

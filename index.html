@@ -8,7 +8,7 @@
   <body>
     <header class="app-header">
       <h1>WebGPU Particles Simulation</h1>
-      <p>One million particles simulating water. Move or flick the pointer across the surface to make ripples and splashes.</p>
+      <p>One million particles, three kinds of physics: water with gravity, a cube sliding on ice, and weightless mist.</p>
     </header>
 
     <main class="layout">
@@ -21,6 +21,14 @@
       <aside class="panel">
         <section class="card">
           <h2 class="card-title">Controls</h2>
+          <label class="field-label" for="physics-select">Physics</label>
+          <select id="physics-select">
+            <option value="water" selected>Water</option>
+            <option value="ice">Ice cube</option>
+            <option value="mist">Mist</option>
+          </select>
+          <p id="physics-hint" class="field-hint"></p>
+
           <label class="field-label" for="hardware-select">Compute mode</label>
           <select id="hardware-select">
             <option value="cpu">CPU</option>

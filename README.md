@@ -1,6 +1,6 @@
 # Particles Simulation Based on WebGPU
 
-A browser demo that simulates one million particles behaving like water. Particles fall under gravity, settle under a rippling surface, and splash when you move the pointer through them. The simulation can run on the GPU (WebGPU compute shaders) or on the CPU, so you can compare the frame rates side by side.
+A browser demo that simulates one million particles with three kinds of physics: water that falls under gravity and splashes, a cube sliding and spinning on an ice rink, and weightless mist drifting on swirling air. The pointer interacts with each mode. The simulation can run on the GPU (WebGPU compute shaders) or on the CPU, so you can compare the frame rates side by side.
 
 Keywords: ***computer graphics, web technology***
 
@@ -30,7 +30,10 @@ Keywords: ***computer graphics, web technology***
 
 ## Using the demo
 
-- **Pointer:** move or flick the pointer across the water surface. Faster movements make bigger ripples and splashes.
+- **Physics:** pick a mode in the side panel. Switching modes restarts the simulation.
+  - **Water:** move or flick the pointer across the surface. Faster movements make bigger ripples and splashes.
+  - **Ice cube:** a top-down view of a cube on a frosty rink. Swing the pointer into the cube to hit it; off-centre hits and wall bounces make it spin.
+  - **Mist:** weightless particles drifting on swirling air. Move the pointer through it to stir it; faster movements leave longer trails.
 - **Compute mode:** switch between **GPU** and **CPU** in the side panel to compare performance.
 - **Performance** and **Pointer** cards show the current processor, frames per second, and the pointer position on the canvas (0 to 1 on each axis).
 
@@ -48,10 +51,12 @@ Pushing to `main` deploys the build to GitHub Pages through [.github/workflows/p
 | Path | Purpose |
 | --- | --- |
 | `index.html` | Page layout: header, simulation canvas, and side panel |
-| `src/main.ts` | WebGPU setup, buffers, pipelines, pointer input, and the render loop |
-| `src/water.ts` | Simulation constants and the CPU version of the simulation |
-| `src/shaders/compute.wgsl` | GPU simulation (surface waves and particle motion) |
-| `src/shaders/particles.wgsl` | Particle rendering and colouring |
+| `src/main.ts` | WebGPU setup, shared particle buffers, pointer input, mode switching, and the render loop |
+| `src/modes/common.ts` | Interfaces and WebGPU helpers shared by the physics modes |
+| `src/modes/water.ts`, `ice.ts`, `mist.ts` | One file per physics mode: constants, GPU pipelines, and the matching CPU simulation |
+| `src/shaders/<mode>_compute.wgsl` | GPU simulation for each mode |
+| `src/shaders/<mode>_render.wgsl` | Particle rendering and colouring for each mode |
+| `src/shaders/ice_common.wgsl` | Helpers shared by the ice compute and render shaders |
 | `src/style.css` | Page styles |
 
 ## Demo video
